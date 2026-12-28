@@ -1,0 +1,7 @@
+node_modules/
+tasks.db
+*.db-wal
+*.db-shm
+*.db-journal
+dist/
+.env
