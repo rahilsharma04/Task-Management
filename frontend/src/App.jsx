@@ -1,133 +1,212 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from 'react';
+import { STATES } from '../../contract.js';
+import './App.css';
 
 function App() {
-    const [title, setTitle] = useState("");
-    const [tasks, setTasks] = useState([]);
-    const [error, setError] = useState("");
-    const [retry, setRetry] = useState(null);
+    const [rows, setRows] = useState([]);
+    const [title, setTitle] = useState('');
+    const [reverse, flip] = useState(false);
+    const [error, setError] = useState(null);
+    const [busy, setBusy] = useState(false);
+
+    async function send(method = 'GET', id = '', data) {
+
+        setBusy(true);
+        setError(null);
+
+        try {
+            const r = await fetch(
+                '/tasks' + (id ? '/' + id : ''),
+                {
+                    method,
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(data)
+                }
+            );
+
+            // Handle stale version conflict
+            if (r.status === 409 && method === 'PATCH') {
+
+                const { current } = await r.json();
+
+                setRows(old =>
+                    old.map(t => t.id === id ? current : t)
+                );
+
+                setError({
+                    message:
+                        'Another user updated this task. ' +
+                        'Latest status: ' + current.status +
+                        '. Click Retry to apply your change.',
+
+                    retry: () => send('PATCH', id, {
+                        ...data,
+                        version: current.version
+                    })
+                });
+
+                return;
+            }
+
+            // Handle other errors
+            if (!r.ok) {
+                throw Error(
+                    r.status === 404
+                        ? 'Task no longer exists. Refresh the board.'
+                        : r.status === 503
+                        ? 'Database busy. Please try again.'
+                        : 'Could not save or load tasks.'
+                );
+            }
+
+            const saved = r.status === 204
+                ? null
+                : await r.json();
+
+            // Retrieve tasks
+            if (method === 'GET') {
+                setRows(saved);
+            }
+
+            // Add task
+            if (method === 'POST') {
+                setRows(old => [...old, saved]);
+                setTitle('');
+            }
+
+            // Update task
+            if (method === 'PATCH') {
+                setRows(old =>
+                    old.map(t => t.id === id ? saved : t)
+                );
+            }
+
+            // Delete task
+            if (method === 'DELETE') {
+                setRows(old =>
+                    old.filter(t => t.id !== id)
+                );
+            }
+
+        } catch (e) {
+
+            setError({
+                message: e.message,
+                retry: () => send(method, id, data)
+            });
+
+        } finally {
+            setBusy(false);
+        }
+    }
 
     useEffect(() => {
-        fetch("/tasks")
-            .then(res => res.json())
-            .then(data => setTasks(data));
+        send();
     }, []);
 
-    async function updateStatus(id, status) {
-    try {
-        const res = await fetch(`/tasks/${id}`, {
-            method: "PATCH",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ status })
-        });
-
-        if (!res.ok) {
-            throw new Error("Update failed");
-        }
-
-        const updatedTask = await res.json();
-
-        setTasks(oldTasks =>
-            oldTasks.map(task =>
-                task.id === id ? updatedTask : task
-            )
-        );
-
-        setError("");
-        setRetry(null);
-
-    } catch {
-        setError("Unable to save status. Please try again.");
-        setRetry(() => () => updateStatus(id, status));
-    }
-}
-
-
-    async function addTask(e) {
-        e.preventDefault();
-
-        const res = await fetch("/tasks", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ title })
-        });
-
-        if (res.ok) {
-            const newTask = await res.json();
-            setTasks(oldTasks => [...oldTasks, newTask]);
-            setTitle("");
-        }
-    }
-
-    async function deleteTask(id) {
-        const res = await fetch(`/tasks/${id}`, {
-            method: "DELETE"
-        });
-
-        if (res.ok) {
-            setTasks(oldTasks =>
-                oldTasks.filter(task => task.id !== id)
-            );
-        }
-    }
-
-    function reverseTasks() {
-        setTasks(oldTasks => [...oldTasks].reverse());
-    }
-    
-
     return (
-        <div>
-            <h1>Task Management</h1>
+        <main>
 
-            <form onSubmit={addTask}>
+            <small>WORKSPACE / DAY 02</small>
+
+            <header>
+                <h1>Task Board</h1>
+
+                <button onClick={() => flip(!reverse)}>
+                    Reverse Order
+                </button>
+
+                <button
+                    disabled={busy}
+                    onClick={() => send()}
+                >
+                    Refresh
+                </button>
+            </header>
+
+            <form onSubmit={e => {
+                e.preventDefault();
+                send('POST', '', { title });
+            }}>
+
                 <input
-                    type="text"
-                    placeholder="Enter task title"
+                    aria-label="Task title"
+                    disabled={busy}
+                    placeholder="Draft landing page"
                     value={title}
                     onChange={e => setTitle(e.target.value)}
-                    required
                 />
-                <button type="submit">Add Task</button>
+
+                <button disabled={busy || !title.trim()}>
+                    + Add Task
+                </button>
+
             </form>
 
-            <button onClick={reverseTasks}>
-                Reverse Order
-            </button>
             {error && (
-    <div style={{ color: "red" }}>
-        <p>{error}</p>
-        <button onClick={retry}>Retry</button>
-    </div>
-)}
+                <p role="alert">
+                    {error.message}
 
-            {tasks.map(task => (
-                <div key={task.id}>
-                    <h3>{task.title}</h3>
-                    <p>ID: {task.id}</p>
+                    <button
+                        disabled={busy}
+                        onClick={error.retry}
+                    >
+                        Retry
+                    </button>
+
+                    <button
+                        onClick={() => setError(null)}
+                    >
+                        Dismiss
+                    </button>
+                </p>
+            )}
+
+            {!rows.length && !busy && !error && (
+                <p>Add your first task above.</p>
+            )}
+
+            {(reverse ? [...rows].reverse() : rows).map(t => (
+
+                <article key={t.id}>
+
+                    <small>
+                        #{t.id} | Version: {t.version}
+                    </small>
+
+                    <strong>{t.title}</strong>
 
                     <select
-                        value={task.status}
+                        aria-label={'Status for ' + t.id}
+                        disabled={busy}
+                        value={t.status}
+
                         onChange={e =>
-                            updateStatus(task.id, e.target.value)
+                            send('PATCH', t.id, {
+                                status: e.target.value,
+                                version: t.version
+                            })
                         }
                     >
-                        <option>To do</option>
-                        <option>In progress</option>
-                        <option>Done</option>
+                        {STATES.map(s => (
+                            <option key={s}>{s}</option>
+                        ))}
                     </select>
 
-                    <button onClick={() => deleteTask(task.id)}>
+                    <button
+                        disabled={busy}
+                        onClick={() => send('DELETE', t.id)}
+                    >
                         Delete
                     </button>
 
-                    <hr />
-                </div>
+                </article>
+
             ))}
-        </div>
+
+        </main>
     );
 }
 

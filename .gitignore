@@ -5,3 +5,7 @@ tasks.db
 *.db-journal
 dist/
 .env
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
