@@ -57,6 +57,8 @@ function App() {
                         ? 'Task no longer exists. Refresh the board.'
                         : r.status === 503
                         ? 'Database busy. Please try again.'
+                        : r.status === 400
+                        ? 'Invalid input. Please check your data.'
                         : 'Could not save or load tasks.'
                 );
             }
@@ -65,25 +67,25 @@ function App() {
                 ? null
                 : await r.json();
 
-            // Retrieve tasks
+            // Retrieve all tasks
             if (method === 'GET') {
                 setRows(saved);
             }
 
-            // Add task
+            // Create a new task
             if (method === 'POST') {
                 setRows(old => [...old, saved]);
                 setTitle('');
             }
 
-            // Update task
+            // Update task using unique ID
             if (method === 'PATCH') {
                 setRows(old =>
                     old.map(t => t.id === id ? saved : t)
                 );
             }
 
-            // Delete task
+            // Delete task using unique ID
             if (method === 'DELETE') {
                 setRows(old =>
                     old.filter(t => t.id !== id)
@@ -102,20 +104,30 @@ function App() {
         }
     }
 
+    // Load tasks when application starts
     useEffect(() => {
         send();
     }, []);
 
+    // Sort tasks without modifying original state
+    const sortedRows = [...rows].sort((a, b) =>
+        reverse ? b.id - a.id : a.id - b.id
+    );
+
     return (
         <main>
 
-            <small>WORKSPACE / DAY 02</small>
+            <small>WORKSPACE / DAY 03</small>
 
             <header>
                 <h1>Task Board</h1>
 
-                <button onClick={() => flip(!reverse)}>
-                    Reverse Order
+                <button
+                    onClick={() => flip(!reverse)}
+                >
+                    {reverse
+                        ? 'Sort Ascending'
+                        : 'Sort Descending'}
                 </button>
 
                 <button
@@ -126,6 +138,7 @@ function App() {
                 </button>
             </header>
 
+            {/* Create task form */}
             <form onSubmit={e => {
                 e.preventDefault();
                 send('POST', '', { title });
@@ -145,6 +158,7 @@ function App() {
 
             </form>
 
+            {/* Error handling */}
             {error && (
                 <p role="alert">
                     {error.message}
@@ -164,20 +178,30 @@ function App() {
                 </p>
             )}
 
+            {/* Empty task board */}
             {!rows.length && !busy && !error && (
                 <p>Add your first task above.</p>
             )}
 
-            {(reverse ? [...rows].reverse() : rows).map(t => (
+            {/* Display task count */}
+            <p>
+                Total Tasks: {rows.length}
+            </p>
+
+            {/* Display sorted tasks */}
+            {sortedRows.map(t => (
 
                 <article key={t.id}>
 
                     <small>
-                        #{t.id} | Version: {t.version}
+                        ID: {t.id} | Version: {t.version}
+                        <br />
+                        Created: {t.created_at}
                     </small>
 
                     <strong>{t.title}</strong>
 
+                    {/* Update task status */}
                     <select
                         aria-label={'Status for ' + t.id}
                         disabled={busy}
@@ -191,10 +215,13 @@ function App() {
                         }
                     >
                         {STATES.map(s => (
-                            <option key={s}>{s}</option>
+                            <option key={s} value={s}>
+                                {s}
+                            </option>
                         ))}
                     </select>
 
+                    {/* Delete task */}
                     <button
                         disabled={busy}
                         onClick={() => send('DELETE', t.id)}

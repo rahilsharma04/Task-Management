@@ -17,6 +17,26 @@ export function createApp(file = "tasks.db") {
     app.get("/tasks", (req, res) => {
         res.json(store.all.all());
     });
+    // Retrieve a single task by ID
+app.get("/tasks/:id", (req, res) => {
+    const id = Number(req.params.id);
+
+    if (!Number.isSafeInteger(id) || id < 1) {
+        return res.status(400).json({
+            error: "Invalid ID"
+        });
+    }
+
+    const task = store.find.get(id);
+
+    if (!task) {
+        return res.status(404).json({
+            error: "Task not found"
+        });
+    }
+
+    res.status(200).json(task);
+});
 
     // Create a task
     app.post("/tasks", (req, res) => {
