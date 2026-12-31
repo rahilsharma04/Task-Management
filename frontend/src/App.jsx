@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { STATES } from '../../contract.js';
 import './App.css';
 
@@ -8,15 +8,27 @@ function App() {
     const [reverse, flip] = useState(false);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [loading, setLoading] = useState(true);
+
+    // Track the latest GET request
+    const latestRequest = useRef(0);
 
     async function send(method = 'GET', id = '', data) {
 
-        setBusy(true);
+        let requestId;
+
+        if (method === 'GET') {
+            requestId = ++latestRequest.current;
+            setLoading(true);
+        } else {
+            setBusy(true);
+        }
+
         setError(null);
 
         try {
             const r = await fetch(
-                '/tasks' + (id ? '/' + id : ''),
+                '/tasks' + (id !== '' ? '/' + id : ''),
                 {
                     method,
                     headers: {
@@ -25,6 +37,14 @@ function App() {
                     body: JSON.stringify(data)
                 }
             );
+
+            // Ignore outdated GET responses
+            if (
+                method === 'GET' &&
+                requestId !== latestRequest.current
+            ) {
+                return;
+            }
 
             // Handle stale version conflict
             if (r.status === 409 && method === 'PATCH') {
@@ -50,7 +70,7 @@ function App() {
                 return;
             }
 
-            // Handle other errors
+            // Handle API errors
             if (!r.ok) {
                 throw Error(
                     r.status === 404
@@ -69,6 +89,16 @@ function App() {
 
             // Retrieve all tasks
             if (method === 'GET') {
+
+                // Only the newest response can update the board
+                if (requestId !== latestRequest.current) {
+                    return;
+                }
+
+                if (!Array.isArray(saved)) {
+                    throw Error('Invalid task list received.');
+                }
+
                 setRows(saved);
             }
 
@@ -94,19 +124,43 @@ function App() {
 
         } catch (e) {
 
+            // Ignore errors from outdated requests
+            if (
+                method === 'GET' &&
+                requestId !== latestRequest.current
+            ) {
+                return;
+            }
+
             setError({
-                message: e.message,
+                message: e.name === 'TypeError'
+                    ? 'Unable to connect to the server. Please retry.'
+                    : e.message,
+
                 retry: () => send(method, id, data)
             });
 
         } finally {
-            setBusy(false);
+
+            if (method === 'GET') {
+
+                if (requestId === latestRequest.current) {
+                    setLoading(false);
+                }
+
+            } else {
+                setBusy(false);
+            }
         }
     }
 
     // Load tasks when application starts
     useEffect(() => {
         send();
+
+        return () => {
+            latestRequest.current++;
+        };
     }, []);
 
     // Sort tasks without modifying original state
@@ -117,7 +171,7 @@ function App() {
     return (
         <main>
 
-            <small>WORKSPACE / DAY 03</small>
+            <small>WORKSPACE / DAY 04</small>
 
             <header>
                 <h1>Task Board</h1>
@@ -141,30 +195,47 @@ function App() {
             {/* Create task form */}
             <form onSubmit={e => {
                 e.preventDefault();
-                send('POST', '', { title });
+
+                if (!title.trim() || busy || loading) {
+                    return;
+                }
+
+                send('POST', '', {
+                    title: title.trim()
+                });
             }}>
 
                 <input
                     aria-label="Task title"
-                    disabled={busy}
+                    disabled={busy || loading}
                     placeholder="Draft landing page"
                     value={title}
                     onChange={e => setTitle(e.target.value)}
                 />
 
-                <button disabled={busy || !title.trim()}>
+                <button
+                    disabled={busy || loading || !title.trim()}
+                >
                     + Add Task
                 </button>
 
             </form>
 
+            {/* Loading state */}
+            {loading && (
+                <p role="status">
+                    Loading tasks...
+                </p>
+            )}
+
             {/* Error handling */}
             {error && (
                 <p role="alert">
+
                     {error.message}
 
                     <button
-                        disabled={busy}
+                        disabled={busy || loading}
                         onClick={error.retry}
                     >
                         Retry
@@ -175,21 +246,26 @@ function App() {
                     >
                         Dismiss
                     </button>
+
                 </p>
             )}
 
             {/* Empty task board */}
-            {!rows.length && !busy && !error && (
-                <p>Add your first task above.</p>
+            {!rows.length && !loading && !busy && !error && (
+                <p>
+                    No tasks available. Add your first task above.
+                </p>
             )}
 
             {/* Display task count */}
-            <p>
-                Total Tasks: {rows.length}
-            </p>
+            {!loading && !error && (
+                <p>
+                    Total Tasks: {rows.length}
+                </p>
+            )}
 
             {/* Display sorted tasks */}
-            {sortedRows.map(t => (
+            {!loading && sortedRows.map(t => (
 
                 <article key={t.id}>
 
@@ -204,7 +280,7 @@ function App() {
                     {/* Update task status */}
                     <select
                         aria-label={'Status for ' + t.id}
-                        disabled={busy}
+                        disabled={busy || loading}
                         value={t.status}
 
                         onChange={e =>
@@ -223,7 +299,7 @@ function App() {
 
                     {/* Delete task */}
                     <button
-                        disabled={busy}
+                        disabled={busy || loading}
                         onClick={() => send('DELETE', t.id)}
                     >
                         Delete
