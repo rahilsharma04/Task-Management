@@ -3,17 +3,57 @@ import { STATES } from '../../contract.js';
 import './App.css';
 
 function App() {
+
     const [rows, setRows] = useState([]);
-    const [title, setTitle] = useState('');
+
+    const [title, setTitle] = useState(() =>
+        sessionStorage.getItem('draft') || ''
+    );
+
     const [reverse, flip] = useState(false);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
 
-    // Track the latest GET request
     const latestRequest = useRef(0);
+    const saveLock = useRef(false);
+
+    // Submit a new task
+    function submitTask() {
+
+        if (
+            !title.trim() ||
+            busy ||
+            loading ||
+            saveLock.current
+        ) {
+            return;
+        }
+
+        // Reuse request ID during recovery
+        const requestId =
+            sessionStorage.getItem('requestId') ||
+            crypto.randomUUID();
+
+        sessionStorage.setItem('requestId', requestId);
+
+        send('POST', '', {
+            title: title.trim(),
+            requestId
+        });
+    }
 
     async function send(method = 'GET', id = '', data) {
+
+        // Prevent duplicate submissions
+        if (method === 'POST') {
+
+            if (saveLock.current) return;
+
+            saveLock.current = true;
+            setSaving(true);
+        }
 
         let requestId;
 
@@ -27,14 +67,22 @@ function App() {
         setError(null);
 
         try {
+
             const r = await fetch(
                 '/tasks' + (id !== '' ? '/' + id : ''),
                 {
                     method,
+
                     headers: {
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify(data)
+
+                    body: JSON.stringify(data),
+
+                    // Six-second timeout for task creation
+                    signal: method === 'POST'
+                        ? AbortSignal.timeout(6000)
+                        : undefined
                 }
             );
 
@@ -46,7 +94,7 @@ function App() {
                 return;
             }
 
-            // Handle stale version conflict
+            // Handle stale updates
             if (r.status === 409 && method === 'PATCH') {
 
                 const { current } = await r.json();
@@ -72,6 +120,7 @@ function App() {
 
             // Handle API errors
             if (!r.ok) {
+
                 throw Error(
                     r.status === 404
                         ? 'Task no longer exists. Refresh the board.'
@@ -79,6 +128,10 @@ function App() {
                         ? 'Database busy. Please try again.'
                         : r.status === 400
                         ? 'Invalid input. Please check your data.'
+                        : r.status === 409
+                        ? 'Request ID conflict.'
+                        : r.status === 410
+                        ? 'Previously saved task was deleted.'
                         : 'Could not save or load tasks.'
                 );
             }
@@ -87,10 +140,9 @@ function App() {
                 ? null
                 : await r.json();
 
-            // Retrieve all tasks
+            // Retrieve tasks
             if (method === 'GET') {
 
-                // Only the newest response can update the board
                 if (requestId !== latestRequest.current) {
                     return;
                 }
@@ -102,14 +154,26 @@ function App() {
                 setRows(saved);
             }
 
-            // Create a new task
+            // Create task safely
             if (method === 'POST') {
-                setRows(old => [...old, saved]);
+
+                // Prevent duplicate cards
+                setRows(old =>
+                    old.some(t => t.id === saved.id)
+                        ? old
+                        : [...old, saved]
+                );
+
+                // Clear draft after successful confirmation
+                sessionStorage.removeItem('draft');
+                sessionStorage.removeItem('requestId');
+
                 setTitle('');
             }
 
             // Update task using unique ID
             if (method === 'PATCH') {
+
                 setRows(old =>
                     old.map(t => t.id === id ? saved : t)
                 );
@@ -117,6 +181,7 @@ function App() {
 
             // Delete task using unique ID
             if (method === 'DELETE') {
+
                 setRows(old =>
                     old.filter(t => t.id !== id)
                 );
@@ -124,7 +189,6 @@ function App() {
 
         } catch (e) {
 
-            // Ignore errors from outdated requests
             if (
                 method === 'GET' &&
                 requestId !== latestRequest.current
@@ -133,10 +197,16 @@ function App() {
             }
 
             setError({
-                message: e.name === 'TypeError'
+
+                create: method === 'POST',
+
+                message: e.name === 'TimeoutError'
+                    ? 'Save confirmation timed out. Retry safely.'
+                    : e.name === 'TypeError'
                     ? 'Unable to connect to the server. Please retry.'
                     : e.message,
 
+                // Retry with original request ID
                 retry: () => send(method, id, data)
             });
 
@@ -149,6 +219,12 @@ function App() {
                 }
 
             } else {
+
+                if (method === 'POST') {
+                    saveLock.current = false;
+                    setSaving(false);
+                }
+
                 setBusy(false);
             }
         }
@@ -156,14 +232,16 @@ function App() {
 
     // Load tasks when application starts
     useEffect(() => {
+
         send();
 
         return () => {
             latestRequest.current++;
         };
+
     }, []);
 
-    // Sort tasks without modifying original state
+    // Sort without modifying original state
     const sortedRows = [...rows].sort((a, b) =>
         reverse ? b.id - a.id : a.id - b.id
     );
@@ -171,9 +249,10 @@ function App() {
     return (
         <main>
 
-            <small>WORKSPACE / DAY 04</small>
+            <small>WORKSPACE / DAY 05</small>
 
             <header>
+
                 <h1>Task Board</h1>
 
                 <button
@@ -190,38 +269,77 @@ function App() {
                 >
                     Refresh
                 </button>
+
             </header>
 
             {/* Create task form */}
             <form onSubmit={e => {
                 e.preventDefault();
-
-                if (!title.trim() || busy || loading) {
-                    return;
-                }
-
-                send('POST', '', {
-                    title: title.trim()
-                });
+                submitTask();
             }}>
 
+                <label htmlFor="taskTitle">
+                    Task Title
+                </label>
+
                 <input
-                    aria-label="Task title"
+                    id="taskTitle"
+                    type="text"
+                    placeholder="Enter task title"
                     disabled={busy || loading}
-                    placeholder="Draft landing page"
                     value={title}
-                    onChange={e => setTitle(e.target.value)}
+
+                    onChange={e => {
+
+                        const value = e.target.value;
+
+                        // New title means new submission
+                        if (value.trim() !== title.trim()) {
+                            sessionStorage.removeItem('requestId');
+                        }
+
+                        // Preserve draft
+                        sessionStorage.setItem('draft', value);
+
+                        setTitle(value);
+
+                        if (error?.create) {
+                            setError(null);
+                        }
+                    }}
                 />
 
                 <button
-                    disabled={busy || loading || !title.trim()}
+                    type="submit"
+                    disabled={
+                        busy ||
+                        loading ||
+                        !title.trim()
+                    }
                 >
-                    + Add Task
+                    {saving ? 'Saving...' : '+ Add Task'}
                 </button>
+
+                {/* Blank title validation */}
+                {title.length > 0 && !title.trim() && (
+                    <p
+                        role="alert"
+                        style={{ color: 'red' }}
+                    >
+                        Task title cannot contain only spaces.
+                    </p>
+                )}
 
             </form>
 
-            {/* Loading state */}
+            {/* Saving indicator */}
+            {saving && (
+                <p role="status">
+                    Saving task. Please wait...
+                </p>
+            )}
+
+            {/* Loading indicator */}
             {loading && (
                 <p role="status">
                     Loading tasks...
@@ -290,11 +408,13 @@ function App() {
                             })
                         }
                     >
+
                         {STATES.map(s => (
                             <option key={s} value={s}>
                                 {s}
                             </option>
                         ))}
+
                     </select>
 
                     {/* Delete task */}
